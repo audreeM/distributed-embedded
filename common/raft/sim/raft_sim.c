@@ -45,6 +45,7 @@ static struct raft_opts opts;
 /* what's actually plugged in / powered on */
 static bool alive[N + 1];
 static bool wire[N + 1][2];
+static bool hb_muted[N + 1]; /* test button: heartbeats stop, everything else keeps running */
 
 /* each node's heartbeat monitor */
 struct hbmon {
@@ -179,6 +180,9 @@ static void send_hb(int j)
 {
 	uint8_t d[8] = {mon[j].hb_seq++ & 0x0F, 1, own_health(j)};
 
+	if (hb_muted[j]) {
+		return;
+	}
 	enqueue(j, 0, HB_ID(j), d);
 	enqueue(j, 1, HB_ID(j), d);
 }
@@ -279,7 +283,7 @@ static void run_until(uint64_t t_ms)
 
 /* scenarios */
 
-enum act { CUT, FIX, KILL, BOOT };
+enum act { CUT, FIX, KILL, BOOT, MUTE, UNMUTE };
 
 struct step {
 	unsigned at_ms;
@@ -298,30 +302,37 @@ struct scenario {
 	bool expect_no_vote;
 	int expect_links;  /* number of CANLINK entries, -1 = don't check */
 	bool no_node_entries; /* link faults only: nobody should be reported down */
+	int max_node_entries; /* 0 = don't check */
 };
 
 static const struct scenario scenarios[] = {
 	{"s1", "Demo 1: link failure, default mode (no predefined leader)", RAFT_LEADER_RANDOM, 2000,
-	 {{1000, CUT, 2, RAFT_BUS_A}}, 1, -1, 0, false, 1, true},
+	 {{1000, CUT, 2, RAFT_BUS_A}}, 1, -1, 0, false, 1, true, 0},
 	{"s2", "Demo 2: link failure and recovery, leader setup mode", RAFT_NODE_COCKPIT, 2500,
-	 {{500, CUT, 3, RAFT_BUS_A}, {1500, FIX, 3, RAFT_BUS_A}}, 2, 1, 1, true, 2, true},
+	 {{500, CUT, 3, RAFT_BUS_A}, {1500, FIX, 3, RAFT_BUS_A}}, 2, 1, 1, true, 2, true, 0},
 	{"s3", "Demo 3: leader failure, leader setup mode", RAFT_NODE_COCKPIT, 2000,
-	 {{500, KILL, 1, 0}}, 1, 2, -1, false, -1, false},
+	 {{500, KILL, 1, 0}}, 1, 2, -1, false, -1, false, 0},
 	{"c4", "Checkoff 4: N2 off A, restore, then off B, restore (no election)", RAFT_NODE_COCKPIT, 3000,
 	 {{500, CUT, 2, RAFT_BUS_A}, {1500, FIX, 2, RAFT_BUS_A}, {1600, CUT, 2, RAFT_BUS_B},
-	  {2500, FIX, 2, RAFT_BUS_B}}, 4, 1, 1, true, 4, true},
+	  {2500, FIX, 2, RAFT_BUS_B}}, 4, 1, 1, true, 4, true, 0},
 	{"c5", "Checkoff 5: N1 off B, N3 off A (relay through N2, term unchanged)", RAFT_NODE_COCKPIT,
-	 2500, {{500, CUT, 1, RAFT_BUS_B}, {1000, CUT, 3, RAFT_BUS_A}}, 2, 1, 1, false, 2, true},
+	 2500, {{500, CUT, 1, RAFT_BUS_B}, {1000, CUT, 3, RAFT_BUS_A}}, 2, 1, 1, false, 2, true, 0},
 	{"c67", "Checkoff 6-7: Pi down, STM32 leads, Pi back as follower", RAFT_NODE_COCKPIT, 3500,
-	 {{500, KILL, 1, 0}, {1500, BOOT, 1, 0}}, 2, 2, -1, false, -1, false},
+	 {{500, KILL, 1, 0}, {1500, BOOT, 1, 0}}, 2, 2, -1, false, -1, false, 0},
 	{"c9", "Checkoff 9: N2 leads, N2 off A, N3 off B (relay through the Pi)", RAFT_NODE_STEERING,
-	 2500, {{500, CUT, 2, RAFT_BUS_A}, {1000, CUT, 3, RAFT_BUS_B}}, 2, 1, 2, false, 2, true},
+	 2500, {{500, CUT, 2, RAFT_BUS_A}, {1000, CUT, 3, RAFT_BUS_B}}, 2, 1, 2, false, 2, true, 0},
 	{"c10", "Checkoff 10: isolate follower N3, restore (term unchanged)", RAFT_NODE_COCKPIT, 2500,
 	 {{500, CUT, 3, RAFT_BUS_A}, {500, CUT, 3, RAFT_BUS_B}, {1500, FIX, 3, RAFT_BUS_A},
-	  {1500, FIX, 3, RAFT_BUS_B}}, 4, 1, 1, false, -1, false},
+	  {1500, FIX, 3, RAFT_BUS_B}}, 4, 1, 1, false, -1, false, 0},
 	{"c10L", "Checkoff 10: isolate leader N1, restore (term changes once)", RAFT_NODE_COCKPIT, 2500,
 	 {{500, CUT, 1, RAFT_BUS_A}, {500, CUT, 1, RAFT_BUS_B}, {1500, FIX, 1, RAFT_BUS_A},
-	  {1500, FIX, 1, RAFT_BUS_B}}, 4, 2, -1, false, -1, false},
+	  {1500, FIX, 1, RAFT_BUS_B}}, 4, 2, -1, false, -1, false, 0},
+	{"c10T", "Checkoff 10: N3 test button (its heartbeats stop, raft keeps going), then cleared",
+	 RAFT_NODE_COCKPIT, 2500, {{500, MUTE, 3, 0}, {1500, UNMUTE, 3, 0}}, 2, 1, 1, true, -1, false,
+	 2},
+	{"c10P", "Checkoff 10 / video: cockpit test button while leader (heartbeats stop, raft keeps going)",
+	 RAFT_NODE_COCKPIT, 2500, {{500, MUTE, 1, 0}, {1500, UNMUTE, 1, 0}}, 2, 1, 1, true, -1, false,
+	 2},
 };
 
 static void reset(uint8_t leader_mode, uint32_t seed)
@@ -334,6 +345,7 @@ static void reset(uint8_t leader_mode, uint32_t seed)
 	opts = (struct raft_opts){.default_leader = leader_mode, .seed = seed};
 	for (int i = 1; i <= N; i++) {
 		wire[i][0] = wire[i][1] = true;
+		hb_muted[i] = false;
 	}
 	for (int i = 1; i <= N; i++) {
 		boot(i);
@@ -458,7 +470,8 @@ static bool run_scenario(const struct scenario *sc)
 	reset(sc->leader_mode, 4); /* seed 4: an STM32 wins under LEADER=random */
 	for (int k = 0; k < sc->nsteps; k++) {
 		const struct step *st = &sc->steps[k];
-		static const char *names[] = {"cut", "fix", "power off", "power on"};
+		static const char *names[] = {"cut", "fix", "power off", "power on", "test button",
+					      "clear test button"};
 
 		run_until(st->at_ms);
 		if (verbose) {
@@ -470,6 +483,8 @@ static bool run_scenario(const struct scenario *sc)
 		case FIX:  wire[st->node][st->bus] = true; break;
 		case KILL: alive[st->node] = false; break;
 		case BOOT: boot(st->node); break;
+		case MUTE: hb_muted[st->node] = true; break;
+		case UNMUTE: hb_muted[st->node] = false; break;
 		}
 	}
 	run_until(sc->end_ms);
@@ -512,6 +527,16 @@ static bool run_scenario(const struct scenario *sc)
 	if (sc->expect_links >= 0 && count_entries(RAFT_EK_LINK) != sc->expect_links) {
 		printf("  FAIL: %d CANLINK entries, expected %d\n", count_entries(RAFT_EK_LINK),
 		       sc->expect_links);
+		ok = false;
+	}
+	if (sc->max_node_entries > 0 && count_entries(RAFT_EK_NODE) > sc->max_node_entries) {
+		printf("  FAIL: %d NODE entries, expected at most %d\n", count_entries(RAFT_EK_NODE),
+		       sc->max_node_entries);
+		ok = false;
+	}
+	if (sc->max_node_entries > 0 && count_entries(RAFT_EK_COCKPIT) > sc->max_node_entries) {
+		printf("  FAIL: %d COCKPIT entries, expected at most %d (flip-flopping)\n",
+		       count_entries(RAFT_EK_COCKPIT), sc->max_node_entries);
 		ok = false;
 	}
 	if (sc->no_node_entries && count_entries(RAFT_EK_NODE) != 0) {

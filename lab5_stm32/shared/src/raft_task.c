@@ -72,9 +72,37 @@ static void port_send(void *ctx, uint16_t id, const uint8_t d[8])
 	}
 }
 
+/*
+ * Raft's debug lines go out over the 115200 baud UART, and printk waits for
+ * every byte (about 5 ms a line). A board catching up on a long log prints
+ * two lines per entry, which kept the raft thread busy long enough for the
+ * watchdog to reset the board, and then it started catching up again. So at
+ * most LOG_BURST lines per LOG_WINDOW_MS, plus a count of the ones skipped.
+ * Only the raft thread calls this.
+ */
+#define LOG_WINDOW_MS 100
+#define LOG_BURST     4
+
 static void port_log(void *ctx, const char *line)
 {
+	static int64_t window_start;
+	static uint32_t in_window, skipped;
+	int64_t now = k_uptime_get();
+
 	ARG_UNUSED(ctx);
+	if (now - window_start >= LOG_WINDOW_MS) {
+		if (skipped) {
+			printk("[raft] (%u debug lines skipped, press l for the log)\n", skipped);
+			skipped = 0;
+		}
+		window_start = now;
+		in_window = 0;
+	}
+	if (in_window >= LOG_BURST) {
+		skipped++;
+		return;
+	}
+	in_window++;
 	printk("%s\n", line);
 }
 
@@ -155,6 +183,35 @@ void raft_task_print_log(void)
 
 /* the thread */
 
+/* quiet console (key q): hides the PPS lines and slows the status block, so
+ * the raft lines are easy to point at while filming */
+static atomic_t quiet;
+
+bool raft_task_quiet(void)
+{
+	return atomic_get(&quiet) != 0;
+}
+
+/* One clear line whenever the term or the leader changes. */
+static void print_raft_change(void)
+{
+	static uint8_t last_term, last_leader;
+	static bool printed;
+
+	if (printed && raft.term == last_term && raft.leader == last_leader) {
+		return;
+	}
+	printed = true;
+	last_term = raft.term;
+	last_leader = raft.leader;
+	if (raft.leader == 0) {
+		printk("======== RAFT: term %u, no leader yet (election) ========\n", raft.term);
+	} else {
+		printk("======== RAFT: term %u, leader is N%u%s ========\n", raft.term, raft.leader,
+		       raft.leader == NODE_ID ? " (this node)" : "");
+	}
+}
+
 static void publish(const struct raft_obs *o)
 {
 	struct net_state committed, eff;
@@ -176,6 +233,7 @@ static void publish(const struct raft_obs *o)
 
 	tp_set(TP_LEADER, raft_is_leader(&raft));
 	gtime_set_leader(raft_is_leader(&raft));
+	print_raft_change();
 }
 
 static void raft_thread(void *p1, void *p2, void *p3)
@@ -259,6 +317,11 @@ static void console_thread(void *p1, void *p2, void *p3)
 			break;
 		case 'l':
 			raft_task_print_log();
+			break;
+		case 'q':
+			atomic_set(&quiet, !atomic_get(&quiet));
+			printk(">>> quiet console %s\n", atomic_get(&quiet) ?
+			       "ON: status every 5 s, PPS lines hidden (q again to undo)" : "OFF");
 			break;
 		default:
 			break;

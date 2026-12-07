@@ -35,6 +35,10 @@ void raft_client_update(struct raft_client *c, struct raft_node *n, const struct
 	for (uint8_t x = 1; x <= RAFT_N; x++) {
 		bool alive = (x == me) ? true : o->alive[x];
 
+		/* don't report own nodes status */
+		if (x == me && !net.node_up[x]) {
+			continue;
+		}
 		if (!alive && !settled) {
 			continue;
 		}
@@ -56,9 +60,11 @@ void raft_client_update(struct raft_client *c, struct raft_node *n, const struct
 		}
 	}
 
-	/* failure mode: the cockpit's heartbeats stopped (or came back) */
-	{
-		bool ok = (me == RAFT_NODE_COCKPIT) ? true : o->alive[RAFT_NODE_COCKPIT];
+	/* failure mode: the cockpit's heartbeats stopped (or came back). Like
+	 * node up/down, that's for the other nodes to say: the cockpit's own
+	 * client would always say OK and fight them (cockpit test button). */
+	if (me != RAFT_NODE_COCKPIT) {
+		bool ok = o->alive[RAFT_NODE_COCKPIT];
 
 		if (ok != net.cockpit_ok && (ok || settled)) {
 			raft_report_change(n, ok ? RAFT_E_COCKPIT_OK : RAFT_E_COCKPIT_ERROR);

@@ -354,10 +354,14 @@ static void tick(struct ctx *x, int tfd)
 	}
 	bool tx = zone_transmitting(&x->zone);
 
-	/* raft: silent along with everything else when the zone failed itself */
+	/* raft keeps running when the zone fails itself (test button): the cockpit
+	 * zone goes quiet (no heartbeat, CTRL or BLINK) and the car goes to its
+	 * safe state, but the raft agent stays leader and time master. The others
+	 * log NODE_1_DOWN / COCKPIT_ERROR from the missing heartbeats. */
 	struct raft_obs obs;
 
-	raftnode_set_silent(!tx);
+	(void)tx;
+	raftnode_set_silent(false);
 	health_obs(&x->health, now, &obs);
 	raftnode_tick(&obs, now);
 

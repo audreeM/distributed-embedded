@@ -115,7 +115,7 @@ void zone_update(struct zone *z, const struct zone_inputs *in, uint64_t now_us)
 	 * how long a received FAULT keeps you in ERROR after its zone recovers
 	 * (e.g. until that zone's heartbeat is back).
 	 */
-	// test button: the cockpit fails itself and goes silent on CAN (raft included)
+	// test button: the cockpit zone fails itself and goes silent on CAN (raft keeps running, main.c)
 	if (z->self_test)
 	{
 		z->state = ZONE_LOCAL_FAIL;

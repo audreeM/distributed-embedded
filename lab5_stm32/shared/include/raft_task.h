@@ -35,6 +35,9 @@ void raft_task_status(struct raft_status *s);
 void raft_task_print_log(void);
 void raft_task_print_status(void);
 
+/* true while the console is in quiet mode (key q) */
+bool raft_task_quiet(void);
+
 int raft_task_init(void);
 
 #endif /* RAFT_TASK_H */

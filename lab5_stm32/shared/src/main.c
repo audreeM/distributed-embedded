@@ -119,10 +119,13 @@ int main(void)
 			wdt_feed(wdt, wdt_ch);
 		}
 		while (k_msgq_get(&pps_q, &pps, K_NO_WAIT) == 0) {
-			print_pps(&pps);
+			if (!raft_task_quiet()) {
+				print_pps(&pps);
+			}
 		}
 		if (k_uptime_get() >= next_print) {
-			next_print = k_uptime_get() + STATUS_PRINT_MS;
+			next_print = k_uptime_get() + (raft_task_quiet() ? 5 * STATUS_PRINT_MS :
+									     STATUS_PRINT_MS);
 			print_status();
 		}
 	}

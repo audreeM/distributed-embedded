@@ -48,9 +48,14 @@ static K_MUTEX_DEFINE(fault_tx_lock);
 static atomic_t wdt_bits;
 
 /* 0 means "never": measure from boot then. */
+/* How long since `last`. A frame stamped after `now` was read (another thread
+ * got in between) counts as just heard. Unsigned math would make it ~49 days
+ * ago, which looked like a lost heartbeat and sent the zone to ERROR. */
 static uint32_t silent_ms(uint32_t last, uint32_t now)
 {
-	return now - (last ? last : z.start_ms);
+	int32_t d = (int32_t)(now - (last ? last : z.start_ms));
+
+	return d < 0 ? 0 : (uint32_t)d;
 }
 
 static bool set_state(enum zone_state s)
@@ -185,9 +190,9 @@ bool zone_blink_master_alive(void)
 
 void zone_obs(struct raft_obs *o)
 {
-	uint32_t now = k_uptime_get_32();
 	uint8_t own = zone_health_bits();
 	k_spinlock_key_t key = k_spin_lock(&lock);
+	uint32_t now = k_uptime_get_32(); /* under the lock, see silent_ms() */
 
 	*o = (struct raft_obs){0};
 	o->heard_anyone = silent_ms(z.last_rx_ms[BUS_A], now) < DEGRADED_MS ||
@@ -221,8 +226,8 @@ uint32_t zone_wdt_take(void)
 static void hb_mon_update(void)
 {
 	const uint32_t hb_limit = HB_MISS_LIMIT * HB_PERIOD_MS;
-	uint32_t now = k_uptime_get_32();
 	k_spinlock_key_t key = k_spin_lock(&lock);
+	uint32_t now = k_uptime_get_32(); /* under the lock, see silent_ms() */
 	bool failed = false, alive = true, fault_hold = false, changed = false;
 
 	/* R4.5: a zone has failed when HB_MISS_LIMIT heartbeats are missed on BOTH buses. */
@@ -238,7 +243,7 @@ static void hb_mon_update(void)
 		failed |= !z.alive[k];
 
 		if (z.fault_ms[k] != 0) {
-			if (now - z.fault_ms[k] >= FAULT_HOLD_MS && z.alive[k]) {
+			if (silent_ms(z.fault_ms[k], now) >= FAULT_HOLD_MS && z.alive[k]) {
 				z.fault_ms[k] = 0;
 			} else {
 				fault_hold = true;
