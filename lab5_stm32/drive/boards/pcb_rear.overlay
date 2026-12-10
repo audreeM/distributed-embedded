@@ -1,0 +1,115 @@
+/*
+ * Lab 5 drivetrain (N3) on the Lab 4 PCB's REAR MCU (U301, STM32F401RET6). Used INSTEAD of
+ * nucleo_f401re.overlay, via DTC_OVERLAY_FILE (see lab5_stm32/README.md, "Lab 4 PCB").
+ * Pins from lab4_Schematic.pdf page 3.
+ *
+ *   CAN:     two MCP2515 on SPI2 (PB13 SCK, PB14 MISO, PB15 MOSI), CS PB12 / PC6, INT PC4 / PC5
+ *   Motor:   L298N U302. ENA PA8, ENB PA9 (TIM1 CH1/CH2), IN1 PA10, IN2 PB5, IN3 PC7, IN4 PB0
+ *   LEDs:    BLINK_RL PA0 (D307), BLINK_RR PB3 (D303), DEG_A PC2 (D301), DEG_B PC3 (D302), ERR PA5 (D306)
+ *   Test:    PWM_SET PC9 (TP_REAR J307 pin 4). SELF_TEST button PC13 (SW302, the board's sw0)
+ *   Clock:   no HSE on the PCB (PH0/PH1 open), so the PLL runs from the 16 MHz HSI
+ *
+ * Never configured: PC10 (OVERLOAD input; the Nucleo build had the LEADER LED there),
+ * PB8/PB9/PB10 (MOTOR_ARM / flip-flop on the board), PA4/PC0 (current sense), PA6/PA7/PB6/PB7
+ * (encoders), PA1 (VBAT_READ). The PCB has no LEADER/SYNC LEDs or REF_RX/PPS test points:
+ * the code skips those.
+ */
+
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	aliases {
+		/delete-property/ led0;
+		/delete-property/ pwm-led0;
+		can-a = &can_a;
+		can-b = &can_b;
+	};
+
+	zephyr,user {
+		/* 0 = RL (left), 1 = RR (right) */
+		blink-gpios = <&gpioa 0 GPIO_ACTIVE_HIGH>, <&gpiob 3 GPIO_ACTIVE_HIGH>;
+		dega-gpios = <&gpioc 2 GPIO_ACTIVE_HIGH>;
+		degb-gpios = <&gpioc 3 GPIO_ACTIVE_HIGH>;
+		err-gpios = <&gpioa 5 GPIO_ACTIVE_HIGH>;
+		pwmset-gpios = <&gpioc 9 GPIO_ACTIVE_HIGH>;
+
+		/* 20 kHz motor PWM on ENA / ENB */
+		pwms = <&motor_pwm 1 PWM_USEC(50) PWM_POLARITY_NORMAL>,
+		       <&motor_pwm 2 PWM_USEC(50) PWM_POLARITY_NORMAL>;
+
+		/* IN1, IN2 (left), IN3, IN4 (right) */
+		motor-dir-gpios = <&gpioa 10 GPIO_ACTIVE_HIGH>,
+				  <&gpiob 5 GPIO_ACTIVE_HIGH>,
+				  <&gpioc 7 GPIO_ACTIVE_HIGH>,
+				  <&gpiob 0 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* --- clock: HSI -> PLL -> 84 MHz (same as the Nucleo build, no 8 MHz HSE here) --- */
+&clk_hse { status = "disabled"; };
+&clk_hsi { status = "okay"; };
+&pll {
+	div-m = <16>;
+	mul-n = <336>;
+	div-p = <4>;
+	div-q = <7>;
+	clocks = <&clk_hsi>;
+	status = "okay";
+};
+
+/* --- board-file peripherals that sit on PCB pins: off --- */
+&{/pwmleds} { status = "disabled"; };
+&timers2 { status = "disabled"; };
+&pwm2 { status = "disabled"; };     /* PA5 = ERR */
+&usart1 { status = "disabled"; };   /* PB6/PB7 = encoder R */
+&i2c1 { status = "disabled"; };     /* PB8/PB9 */
+&i2c3 { status = "disabled"; };     /* PA8 = ENA, PC9 = PWM_SET */
+&spi1 { status = "disabled"; };     /* PA5/PA6/PA7 */
+&spi3 { status = "disabled"; };
+&adc1 { status = "disabled"; };     /* PA0 = BLINK_RL */
+&die_temp { status = "disabled"; };
+&vref { status = "disabled"; };
+&vbat { status = "disabled"; };
+
+&iwdg { status = "okay"; };
+
+&timers1 {
+	status = "okay";
+	st,prescaler = <0>;
+	motor_pwm: pwm {
+		status = "okay";
+		pinctrl-0 = <&tim1_ch1_pa8 &tim1_ch2_pa9>;
+		pinctrl-names = "default";
+	};
+};
+
+/* --- CAN: deferred init, canbus_init() starts them once they're powered up --- */
+&spi2 {
+	pinctrl-0 = <&spi2_sck_pb13 &spi2_miso_pb14 &spi2_mosi_pb15>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpiob 12 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>,
+		   <&gpioc 6 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	status = "okay";
+
+	can_a: mcp2515@0 {
+		compatible = "microchip,mcp2515";
+		reg = <0>;
+		zephyr,deferred-init;
+		spi-max-frequency = <10000000>;
+		int-gpios = <&gpioc 4 GPIO_ACTIVE_LOW>;
+		osc-freq = <16000000>;
+		bitrate = <500000>;
+		status = "okay";
+	};
+
+	can_b: mcp2515@1 {
+		compatible = "microchip,mcp2515";
+		reg = <1>;
+		zephyr,deferred-init;
+		spi-max-frequency = <10000000>;
+		int-gpios = <&gpioc 5 GPIO_ACTIVE_LOW>;
+		osc-freq = <16000000>;
+		bitrate = <500000>;
+		status = "okay";
+	};
+};

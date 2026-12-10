@@ -78,8 +78,21 @@ static void ref_tx_cb(const struct device *dev, int error, void *user_data)
 int canbus_init(void)
 {
 	int n_up = 0;
+	bool waited = false;
 
 	for (int b = 0; b < BUS_COUNT; b++) {
+		/* On the Lab 4 PCB the MCP2515s are zephyr,deferred-init: at boot, within a ms
+		 * of power-on, they and their crystals aren't running yet and their setup got
+		 * lost. Give them a moment, then start them here. On the Nucleo build they are
+		 * already up, so this is skipped. */
+		if (!device_is_ready(devs[b])) {
+			if (!waited) {
+				k_msleep(200);
+				waited = true;
+			}
+			(void)device_init(devs[b]);
+		}
+
 		bool ok = device_is_ready(devs[b]);
 
 		for (int i = 0; ok && i < ARRAY_SIZE(filters); i++) {
