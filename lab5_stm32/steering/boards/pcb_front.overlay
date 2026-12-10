@@ -1,0 +1,102 @@
+/*
+ * Lab 5 steering (N2) on the Lab 4 PCB's FRONT MCU (U401, STM32F401RET6). Used INSTEAD of
+ * nucleo_f401re.overlay, via DTC_OVERLAY_FILE (see lab5_stm32/README.md, "Lab 4 PCB").
+ * Pins from lab4_Schematic.pdf page 6.
+ *
+ *   CAN:     two MCP2515 on SPI2 (PB13 SCK, PB14 MISO, PB15 MOSI), CS PB12 / PC6, INT PC4 / PC5
+ *   Servo:   SRV_PWM PB10 (TIM2 CH3, 50 Hz), the same pin as the Nucleo build
+ *   LEDs:    BLINK_FL PA15 (D405), BLINK_FR PA1 (D403), DEG_A PC2 (D401), DEG_B PC3 (D402), ERR PA5 (D404)
+ *   Button:  SELF_TEST PC13 (SW402, the board's sw0)
+ *   Clock:   no HSE on the PCB (PH0/PH1 open), so the PLL runs from the 16 MHz HSI
+ *
+ * Never configured: PC1 (I_SERVO, analog), PC8 (CMD_RX test point). The PCB has no LEADER/SYNC
+ * LEDs or REF_RX/PPS/RELAY_TX test points: the code skips those.
+ */
+
+#include <zephyr/dt-bindings/pwm/pwm.h>
+
+/ {
+	aliases {
+		/delete-property/ led0;
+		/delete-property/ pwm-led0;
+		can-a = &can_a;
+		can-b = &can_b;
+	};
+
+	zephyr,user {
+		pwms = <&servo_pwm 3 PWM_MSEC(20) PWM_POLARITY_NORMAL>;
+		/* 0 = FL (left), 1 = FR (right) */
+		blink-gpios = <&gpioa 15 GPIO_ACTIVE_HIGH>, <&gpioa 1 GPIO_ACTIVE_HIGH>;
+		dega-gpios = <&gpioc 2 GPIO_ACTIVE_HIGH>;
+		degb-gpios = <&gpioc 3 GPIO_ACTIVE_HIGH>;
+		err-gpios = <&gpioa 5 GPIO_ACTIVE_HIGH>;
+	};
+};
+
+/* --- clock: HSI -> PLL -> 84 MHz (same as the Nucleo build, no 8 MHz HSE here) --- */
+&clk_hse { status = "disabled"; };
+&clk_hsi { status = "okay"; };
+&pll {
+	div-m = <16>;
+	mul-n = <336>;
+	div-p = <4>;
+	div-q = <7>;
+	clocks = <&clk_hsi>;
+	status = "okay";
+};
+
+/* --- board-file peripherals that sit on PCB pins: off --- */
+&{/pwmleds} { status = "disabled"; };
+&usart1 { status = "disabled"; };
+&i2c1 { status = "disabled"; };
+&i2c3 { status = "disabled"; };
+&spi1 { status = "disabled"; };     /* PA5 = ERR */
+&spi3 { status = "disabled"; };
+&adc1 { status = "disabled"; };
+&die_temp { status = "disabled"; };
+&vref { status = "disabled"; };
+&vbat { status = "disabled"; };
+
+&iwdg { status = "okay"; };
+
+/* Servo PWM: TIM2 channel 3 on PB10 only (the board file had TIM2 CH1 on PA5) */
+&timers2 {
+	status = "okay";
+	st,prescaler = <0>;
+	servo_pwm: pwm {
+		status = "okay";
+		pinctrl-0 = <&tim2_ch3_pb10>;
+		pinctrl-names = "default";
+	};
+};
+
+/* --- CAN: deferred init, canbus_init() starts them once they're powered up --- */
+&spi2 {
+	pinctrl-0 = <&spi2_sck_pb13 &spi2_miso_pb14 &spi2_mosi_pb15>;
+	pinctrl-names = "default";
+	cs-gpios = <&gpiob 12 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>,
+		   <&gpioc 6 (GPIO_ACTIVE_LOW | GPIO_PULL_UP)>;
+	status = "okay";
+
+	can_a: mcp2515@0 {
+		compatible = "microchip,mcp2515";
+		reg = <0>;
+		zephyr,deferred-init;
+		spi-max-frequency = <10000000>;
+		int-gpios = <&gpioc 4 GPIO_ACTIVE_LOW>;
+		osc-freq = <16000000>;
+		bitrate = <500000>;
+		status = "okay";
+	};
+
+	can_b: mcp2515@1 {
+		compatible = "microchip,mcp2515";
+		reg = <1>;
+		zephyr,deferred-init;
+		spi-max-frequency = <10000000>;
+		int-gpios = <&gpioc 5 GPIO_ACTIVE_LOW>;
+		osc-freq = <16000000>;
+		bitrate = <500000>;
+		status = "okay";
+	};
+};
