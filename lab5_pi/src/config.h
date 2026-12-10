@@ -57,7 +57,22 @@
 #define BLINK_ARM_STEER 20	  /* |steer| >= this after the signal starts: armed */
 #define BLINK_CANCEL_STEER 18 /* armed and back to |steer| <= this: cancel */
 
-/* --- Test points and LEDs (BCM GPIO numbers, see the wiring page) -------- */
+/* --- Test points and LEDs (BCM GPIO numbers) ----------------------------- */
+/* Two pin maps: the breadboard (default) and the Lab 4 PCB's Pi header J501 (make BOARD=pcb).
+ * NO_PIN = not connected on that board: never configured or driven. */
+#define NO_PIN (-1)
+#ifdef BOARD_PCB
+/* PCB J501. CAN on SPI0 as before (CE0 = CAN_A, CE1 = CAN_B), but INT_B moved to GPIO6 (pin 31):
+ * /boot config needs mcp2515-can1 interrupt=6, see lab5_pi/README.md. */
+#define TP_UDP_RX 23     /* pin 16 */
+#define TP_CMD_TX 24     /* pin 18 (INT_B on the breadboard; free on the PCB) */
+#define TP_CAN_TX_A 17   /* pin 11: PI_CAN_TX_A */
+#define TP_CAN_TX_B 27   /* pin 13: PI_CAN_TX_B */
+#define LED_DEG_A 5	     /* pin 29 */
+#define LED_DEG_B 13     /* pin 33 */
+#define LED_ERR 16	     /* pin 36: the PCB's STATUS LED, high while the cockpit is not in NORMAL */
+#define BTN_TEST_GPIO 26 /* pin 37: SELF_TEST, active low, external 10k pull-up. INPUT ONLY */
+#else
 #define TP_UDP_RX 23   /* row 3: toggles on each UDP state update */
 #define TP_CMD_TX 17   /* row 4: toggles when CTRL is queued on both buses */
 #define TP_CAN_TX_A 27 /* row 5: toggles on every write to can0 */
@@ -65,16 +80,28 @@
 #define LED_DEG_A 5	   /* row 7: high while bus A is degraded */
 #define LED_DEG_B 6	   /* row 8: high while bus B is degraded */
 #define LED_ERR 13	   /* row 9: high while the cockpit is not in NORMAL */
+#define BTN_TEST_GPIO NO_PIN /* breadboard: only the wheel's B button */
+#endif
 
 #define RT_PRIORITY 80 /* SCHED_FIFO priority (needs sudo) */
 
 /* --- Lab 5 ----------------------------------------------------------------- */
 /* New LEDs / test points (BCM GPIO numbers) */
+#ifdef BOARD_PCB
+/* Not on the PCB: pins 35, 38, 40 are unconnected, pin 36 is the STATUS LED (LED_ERR) and
+ * pin 37 (GPIO26) is the SELF_TEST button, which must never be driven. */
+#define LED_LEADER NO_PIN
+#define LED_SYNC   NO_PIN
+#define TP_REF_RX  NO_PIN
+#define TP_PPS     NO_PIN
+#define TP_HZ      NO_PIN
+#else
 #define LED_LEADER 16 /* pin 36: on while the Pi is the raft leader */
 #define LED_SYNC   20 /* pin 38: on while global time is synced (always, when leader) */
 #define TP_REF_RX  21 /* pin 40: toggles on every new REF received */
 #define TP_PPS     26 /* pin 37: rising edge every whole second of global time */
 #define TP_HZ      19 /* pin 35: the hazard lamps as the Pi shows them, for the scope */
+#endif
 
 #define EDGE_RT_PRIORITY 90  /* PPS / HZ thread, above the main loop */
 #define EDGE_SPIN_US     500 /* wake this early before an edge and busy-wait the rest */

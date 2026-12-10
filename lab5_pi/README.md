@@ -41,3 +41,53 @@ When `cockpit` starts it listens for REF frames for 300 ms:
 | lab 5 | REF_RX | 21 (40) |
 | lab 5 | PPS | 26 (37) |
 | lab 5 | HZ (hazard lamps) | 19 (35) |
+
+## Lab 4 PCB (`make BOARD=pcb`)
+
+The same program with the pin map of the PCB's Pi header **J501**. Plain `make` keeps the breadboard pins.
+
+| Signal | BCM GPIO (pin) | Breadboard had |
+|---|---|---|
+| CAN_A on SPI0 CE0 / CAN_B on SPI0 CE1 | MOSI 10 (19), MISO 9 (21), SCLK 11 (23), CE0 8 (24), CE1 7 (26) | same |
+| INT_A | GPIO25 (22) | same |
+| **INT_B** | **GPIO6 (31)** | GPIO24 (18) |
+| DEG_A LED | GPIO5 (29) | same |
+| **DEG_B LED** | **GPIO13 (33)** | GPIO6 |
+| **STATUS LED** (shows ERR: on while not NORMAL) | **GPIO16 (36)** | ERR was GPIO13, LEADER was GPIO16 |
+| **SELF_TEST button** (active low, 10k pull-up on the board, **input only**) | **GPIO26 (37)** | PPS test point was GPIO26 |
+| PI_CAN_TX_A / PI_CAN_TX_B test points | GPIO17 (11) / GPIO27 (13) | 27 / 22 |
+| UDP_RX / CMD_TX test points | GPIO23 (16) / GPIO24 (18) | 23 / 17 |
+| LEADER, SYNC, REF_RX, PPS, HZ | not on the PCB (pins 35/38/40 unconnected) | 16, 20, 21, 26, 19 |
+
+With `BOARD=pcb` the program never drives GPIO6 (CAN_B's interrupt) or GPIO26 (the button); a compile-time
+check enforces it. The SELF_TEST button works like the wheel's B button: press once to fail the cockpit zone,
+press twice to recover.
+
+### One-time /boot change (do this before running a BOARD=pcb build)
+
+CAN_B's interrupt moved from GPIO24 to GPIO6. In `/boot/firmware/config.txt` (or `/boot/config.txt` on older
+Pi OS), change the second overlay line:
+
+```
+dtoverlay=mcp2515-can0,oscillator=16000000,interrupt=25
+dtoverlay=mcp2515-can1,oscillator=16000000,interrupt=6     # was interrupt=24
+```
+
+Use `oscillator=16000000` (the PCB's MCP2515 crystals). Then `sudo reboot`. Until you do this, CAN_B
+can't interrupt the Pi, and the program would also drive GPIO24 (CMD_TX) while the kernel still treats it as
+CAN_B's interrupt line. To go back to the breadboard, put `interrupt=24` back and reboot.
+
+### Steps on the Pi
+
+```sh
+cd ~/distributed-embedded && git checkout -- . && git fetch && git checkout pcb && git pull
+sudo cp /boot/firmware/config.txt /boot/firmware/config.txt.bak-breadboard
+sudo nano /boot/firmware/config.txt          # mcp2515-can1 ... interrupt=6, oscillator=16000000
+sudo reboot
+# after the reboot
+dmesg | grep -i mcp251x                       # both mcp251x successfully initialized
+cd ~/distributed-embedded/lab5_pi/bringup && ./can_up.sh
+cd ../src && make clean && make BOARD=pcb
+sudo rm -f raft_log.txt raft_state.txt        # cold start
+sudo ./cockpit
+```

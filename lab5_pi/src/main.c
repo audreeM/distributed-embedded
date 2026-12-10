@@ -35,6 +35,15 @@
 #include "config.h"
 #include "edges.h"
 #include "gpio_tp.h"
+
+#ifdef BOARD_PCB
+/* PCB: GPIO6 is CAN_B's interrupt and GPIO26 the SELF_TEST button. Never outputs. */
+#define PCB_OK(p) ((p) != 6 && (p) != 26)
+_Static_assert(PCB_OK(TP_UDP_RX) && PCB_OK(TP_CMD_TX) && PCB_OK(TP_CAN_TX_A) && PCB_OK(TP_CAN_TX_B) &&
+		       PCB_OK(LED_DEG_A) && PCB_OK(LED_DEG_B) && PCB_OK(LED_ERR) && PCB_OK(LED_LEADER) &&
+		       PCB_OK(LED_SYNC) && PCB_OK(TP_REF_RX) && PCB_OK(TP_PPS) && PCB_OK(TP_HZ),
+	       "BOARD=pcb: GPIO6 (INT_B) and GPIO26 (SELF_TEST) must never be driven");
+#endif
 #include "gtime.h"
 #include "health.h"
 #include "raft_msg.h"
@@ -341,7 +350,8 @@ static void tick(struct ctx *x, int tfd)
 	/* Zone state machine (R3) */
 	struct zone_inputs zin = {
 		.udp_fresh = fresh,
-		.test_btn = fresh && x->wheel.test,
+		/* the wheel's B button, or the PCB's SELF_TEST button (active low) */
+		.test_btn = (fresh && x->wheel.test) || (BTN_TEST_GPIO >= 0 && tp_read(BTN_TEST_GPIO) == 0),
 		.peers_alive = x->health.zone_alive[CAN_ZONE_N2] && x->health.zone_alive[CAN_ZONE_N3],
 		.peer_failed = x->health.zone_failed[CAN_ZONE_N2] || x->health.zone_failed[CAN_ZONE_N3],
 		.isolated = x->health.isolated,
@@ -506,6 +516,9 @@ int main(void)
 	static const int tp_pins[] = {TP_UDP_RX, TP_CMD_TX, TP_CAN_TX_A, TP_CAN_TX_B, LED_DEG_A, LED_DEG_B,
 				      LED_ERR, LED_LEADER, LED_SYNC, TP_REF_RX, TP_PPS, TP_HZ};
 	tp_init(tp_pins, (int)(sizeof(tp_pins) / sizeof(tp_pins[0])));
+	if (BTN_TEST_GPIO >= 0) {
+		tp_input(BTN_TEST_GPIO); /* PCB SELF_TEST button: input only */
+	}
 
 	if (canbus_open(&x.can) < 0) {
 		return 1;

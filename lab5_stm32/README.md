@@ -42,3 +42,22 @@ N3 also gets RELAY_TX on PC4 (N2 already had it on PB3). Unwired pins are skippe
 
 ~89 KB of 96 KB RAM, ~60 KB of it the raft log (30000 entries x 2 bytes, the handout's `log_size`).
 `west build ... -- -DRAFT_LOG_SIZE=20000` frees 20 KB if needed.
+
+## Lab 4 PCB
+
+`drive/boards/pcb_rear.overlay` (rear MCU U301, N3) and `steering/boards/pcb_front.overlay` (front MCU U401, N2)
+replace `nucleo_f401re.overlay` via `DTC_OVERLAY_FILE`: CAN on SPI2, the PCB's LED/motor/servo pins, and the
+16 MHz HSI clock (the PCB has no 8 MHz HSE). The MCP2515s are `zephyr,deferred-init`; `canbus_init()` starts them
+after a short wait, because at power-on they aren't running yet. On the rear, `motor.c` arms the motor driver
+(MOTOR_ARM PB8 rising edge sets RUN_A/RUN_B) ~100 ms after boot and re-arms a tripped channel (DISABLED_A/B on
+PB9/PB10) only while the commanded speed is 0.
+
+```sh
+R=$HOME/zephyrproject/distributed-embedded/lab5_stm32     # from ~/zephyrproject, .venv active
+west build -p always -b nucleo_f401re $R/drive    -d build_pcb_rear_raft  -- "-DDTC_OVERLAY_FILE=$R/drive/boards/pcb_rear.overlay"
+west build -p always -b nucleo_f401re $R/steering -d build_pcb_front_raft -- "-DDTC_OVERLAY_FILE=$R/steering/boards/pcb_front.overlay"
+# programmer Nucleo with CN2 jumpers OFF, CN4 -> J305 (rear) or J404 (front)
+west flash -d build_pcb_rear_raft -r openocd --serial 066DFF505487525067201743 --cmd-pre-init "reset_config srst_only srst_nogate connect_assert_srst"
+```
+The FATAL error on the final `reset run` is expected. Add `-DRAFT_LEADER=0xFF -DRAFT_SEED=1` to test the two STM32s
+without the Pi (they elect a leader between themselves); leave it off once the Pi is on the PCB.

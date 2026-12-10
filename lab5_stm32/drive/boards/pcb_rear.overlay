@@ -9,9 +9,14 @@
  *   Test:    PWM_SET PC9 (TP_REAR J307 pin 4). SELF_TEST button PC13 (SW302, the board's sw0)
  *   Clock:   no HSE on the PCB (PH0/PH1 open), so the PLL runs from the 16 MHz HSI
  *
+ *   Arming:  MOTOR_ARM PB8 (output, 10k pull-down R327): a rising edge clocks flip-flops U308/U309
+ *            (D tied high) and sets RUN_A/RUN_B. The L298 EN pins are PWM AND RUN.
+ *            DISABLED_A PB9 / DISABLED_B PB10 (inputs, high = that channel latched off by
+ *            overcurrent or reset). Pins from the KiCad board file, newer than lab4_Schematic.pdf
+ *            (which shows PB8-PB10 unconnected). motor.c arms ~100 ms after boot.
+ *
  * Never configured: PC10 (OVERLOAD input; the Nucleo build had the LEADER LED there),
- * PB8/PB9/PB10 (MOTOR_ARM / flip-flop on the board), PA4/PC0 (current sense), PA6/PA7/PB6/PB7
- * (encoders), PA1 (VBAT_READ). The PCB has no LEADER/SYNC LEDs or REF_RX/PPS test points:
+ * PA4/PC0 (current sense), PA6/PA7/PB6/PB7 (encoders), PA1 (VBAT_READ). The PCB has no LEADER/SYNC LEDs or REF_RX/PPS test points:
  * the code skips those.
  */
 
@@ -32,6 +37,10 @@
 		degb-gpios = <&gpioc 3 GPIO_ACTIVE_HIGH>;
 		err-gpios = <&gpioa 5 GPIO_ACTIVE_HIGH>;
 		pwmset-gpios = <&gpioc 9 GPIO_ACTIVE_HIGH>;
+
+		/* motor arming (PCB only): MOTOR_ARM out, DISABLED_A / DISABLED_B in */
+		arm-gpios = <&gpiob 8 GPIO_ACTIVE_HIGH>;
+		disabled-gpios = <&gpiob 9 GPIO_ACTIVE_HIGH>, <&gpiob 10 GPIO_ACTIVE_HIGH>;
 
 		/* 20 kHz motor PWM on ENA / ENB */
 		pwms = <&motor_pwm 1 PWM_USEC(50) PWM_POLARITY_NORMAL>,

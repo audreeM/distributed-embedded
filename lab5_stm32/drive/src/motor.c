@@ -7,6 +7,11 @@
  *          - a new duty from PID  (motor_set_duty) -> apply it
  *        The PID loop lives in pid.c at a lower priority.
  *
+ * On the Lab 4 PCB (pcb_rear.overlay has arm-gpios) the L298 EN pins are PWM AND RUN_A/B, where
+ * RUN comes from two flip-flops set by a rising edge on MOTOR_ARM and cleared by overcurrent or
+ * reset (DISABLED_A/B read high). This thread arms them ~100 ms after boot and re-arms a tripped
+ * channel only while the commanded speed is 0. The Nucleo build has no arm-gpios and skips this.
+ *
  * L298N truth table, per motor:
  *   EN low              -> coast (motor free-wheels)
  *   EN high, IN1 != IN2 -> drive (which one is high sets direction)
@@ -39,6 +44,18 @@ static const bool invert[2] = { MOTOR_L_INVERT, MOTOR_R_INVERT };
 /* PWM_SET test point: toggled right after a new command is applied, so the
  * scope shows CMD_RX -> PWM_SET = software response time for R2.1. */
 static const struct gpio_dt_spec tp_pwm_set = GPIO_DT_SPEC_GET(USER, pwmset_gpios);
+
+#if DT_NODE_HAS_PROP(USER, arm_gpios)
+#define HAVE_ARM 1
+#define ARM_BOOT_DELAY_MS 100  /* first arming, after the board has settled */
+#define REARM_MIN_GAP_MS  1000 /* don't hammer a channel that keeps tripping */
+
+static const struct gpio_dt_spec arm = GPIO_DT_SPEC_GET(USER, arm_gpios);
+static const struct gpio_dt_spec disabled[2] = {
+	GPIO_DT_SPEC_GET_BY_IDX(USER, disabled_gpios, 0),   /* DISABLED_A */
+	GPIO_DT_SPEC_GET_BY_IDX(USER, disabled_gpios, 1),   /* DISABLED_B */
+};
+#endif
 
 static struct k_spinlock cmd_lock;
 static struct motor_cmd cmd;          /* guarded by cmd_lock */
@@ -78,6 +95,58 @@ void motor_get_cmd(struct motor_cmd *out)
 	k_spin_unlock(&cmd_lock, key);
 }
 
+/* ---------- PCB motor arming ---------- */
+
+#ifdef HAVE_ARM
+/* MOTOR_ARM low, then high: the rising edge sets RUN_A and RUN_B. Left high afterwards. */
+static void arm_pulse(void)
+{
+	gpio_pin_set_dt(&arm, 0);
+	k_busy_wait(5);
+	gpio_pin_set_dt(&arm, 1);
+}
+
+/* Called every pass of the motor thread. speed_zero: the latest command asks for no motion. */
+static void arm_poll(bool speed_zero)
+{
+	static bool armed_once, was_off[2];
+	static int64_t last_arm;
+	int64_t now = k_uptime_get();
+	bool off[2];
+
+	for (int s = 0; s < 2; s++) {
+		off[s] = gpio_pin_get_dt(&disabled[s]) > 0;
+		if (armed_once && off[s] && !was_off[s]) {
+			printk("motor: channel %c TRIPPED (DISABLED_%c high)\n", 'A' + s, 'A' + s);
+		}
+		was_off[s] = off[s];
+	}
+
+	/* never arm while the latest command asks for motion (e.g. stale throttle in failure mode) */
+	if (!speed_zero) {
+		return;
+	}
+	if (!armed_once) {
+		if (now < ARM_BOOT_DELAY_MS) {
+			return;
+		}
+		arm_pulse();
+		armed_once = true;
+		last_arm = now;
+		printk("motor: armed at boot; DISABLED_A %d, DISABLED_B %d\n",
+		       gpio_pin_get_dt(&disabled[0]), gpio_pin_get_dt(&disabled[1]));
+		return;
+	}
+	if ((off[0] || off[1]) && now - last_arm >= REARM_MIN_GAP_MS) {
+		arm_pulse();
+		last_arm = now;
+		printk("motor: re-armed (channel%s%s was off, speed 0); DISABLED_A %d, DISABLED_B %d\n",
+		       off[0] ? " A" : "", off[1] ? " B" : "", gpio_pin_get_dt(&disabled[0]),
+		       gpio_pin_get_dt(&disabled[1]));
+	}
+}
+#endif
+
 /* ---------- motor thread (higher priority than PID) ---------- */
 
 static void motor_thread(void *p1, void *p2, void *p3)
@@ -102,6 +171,9 @@ static void motor_thread(void *p1, void *p2, void *p3)
 			motor_forward(duty);   /* duty 0 -> coast */
 		}
 
+#ifdef HAVE_ARM
+		arm_poll(!c.valid || c.brake > 0 || c.throttle == 0);
+#endif
 		if (c.seq != pwm_set_seq) {
 			gpio_pin_toggle_dt(&tp_pwm_set);
 			pwm_set_seq = c.seq;
@@ -118,6 +190,11 @@ int motor_init(void)
 		gpio_pin_configure_dt(&in[i], GPIO_OUTPUT_INACTIVE);
 	}
 	gpio_pin_configure_dt(&tp_pwm_set, GPIO_OUTPUT_INACTIVE);
+#ifdef HAVE_ARM
+	gpio_pin_configure_dt(&arm, GPIO_OUTPUT_INACTIVE);   /* MOTOR_ARM low: not armed yet */
+	gpio_pin_configure_dt(&disabled[0], GPIO_INPUT);     /* driven by the flip-flops, no pull */
+	gpio_pin_configure_dt(&disabled[1], GPIO_INPUT);
+#endif
 	motor_brake();   /* start in a safe, stopped state */
 	k_thread_start(motor_tid);
 	return 0;

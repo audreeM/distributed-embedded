@@ -1,5 +1,6 @@
 # Lab 5 cockpit zone (N1) for the Raspberry Pi. Build on the Pi: make
 #   make RAFT_LEADER=0xFF RAFT_SEED=2      LEADER=random with seed 2 (checkoff 8)
+#   make BOARD=pcb                         pin map for the Lab 4 PCB's Pi header J501 (see README)
 CC      ?= gcc
 CFLAGS  ?= -O2 -Wall -Wextra
 COMMON  := ../../common
@@ -11,6 +12,9 @@ CFLAGS  += -DRAFT_DEFAULT_LEADER=$(RAFT_LEADER)
 endif
 ifdef RAFT_SEED
 CFLAGS  += -DRAFT_SEED=$(RAFT_SEED)
+endif
+ifeq ($(BOARD),pcb)
+CFLAGS  += -DBOARD_PCB
 endif
 ifdef RAFT_LOG_SIZE
 CFLAGS  += -DRAFT_LOG_SIZE=$(RAFT_LOG_SIZE)

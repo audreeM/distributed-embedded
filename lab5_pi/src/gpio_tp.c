@@ -21,6 +21,8 @@
 #define GPFSEL0 0
 #define GPSET0  7
 #define GPCLR0  10
+#define GPLEV0  13           /* pin levels, read only */
+#define GPIO_PUP_PDN_CNTRL0 57 /* BCM2711: 2 bits per pin, 16 pins per register, 00 = no pull */
 
 static volatile uint32_t *gpio;
 static uint32_t level; /* last value we drove, one bit per pin */
@@ -48,6 +50,9 @@ int tp_init(const int *pins, int npins)
 
 	// make each pin an output and start it low
 	for (int i = 0; i < npins; i++) {
+		if (pins[i] < 0) {
+			continue; /* NO_PIN: not connected on this board */
+		}
 		/* 10 pins per GPFSEL register, 3 bits each. */
 		int reg = GPFSEL0 + pins[i] / 10;
 		int shift = (pins[i] % 10) * 3;
@@ -61,8 +66,8 @@ int tp_init(const int *pins, int npins)
 
 void tp_toggle(int pin)
 {
-	// test points disabled (tp_init failed)
-	if (!gpio) {
+	// test points disabled (tp_init failed), or NO_PIN
+	if (!gpio || pin < 0) {
 		return;
 	}
 	/* We remember the level ourselves instead of reading it back, which
@@ -77,10 +82,33 @@ void tp_toggle(int pin)
 
 void tp_set(int pin, bool high)
 {
-	if (!gpio || ((__atomic_load_n(&level, __ATOMIC_RELAXED) >> pin) & 1u) == (uint32_t)high) {
+	if (!gpio || pin < 0 || ((__atomic_load_n(&level, __ATOMIC_RELAXED) >> pin) & 1u) == (uint32_t)high) {
 		return; /* disabled, or already at that level: skip the register write */
 	}
 	tp_toggle(pin);
+}
+
+int tp_input(int pin)
+{
+	if (!gpio || pin < 0) {
+		return -1;
+	}
+	int reg = GPFSEL0 + pin / 10;
+	int shift = (pin % 10) * 3;
+
+	gpio[reg] &= ~(7u << shift); /* 000 = input */
+	reg = GPIO_PUP_PDN_CNTRL0 + pin / 16;
+	shift = (pin % 16) * 2;
+	gpio[reg] &= ~(3u << shift); /* no pull: the board has its own pull-up */
+	return 0;
+}
+
+int tp_read(int pin)
+{
+	if (!gpio || pin < 0) {
+		return -1;
+	}
+	return (int)((gpio[GPLEV0] >> pin) & 1u);
 }
 
 void tp_release(void)
